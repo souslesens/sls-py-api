@@ -6,6 +6,7 @@ from tempfile import gettempdir
 
 from fastapi import Depends, Form, Header, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
+from pydantic import TypeAdapter, ValidationError
 from ulid import ULID
 
 from sls_api.typing import ResponseConvert, RdfFormat, SlsRdfFormat
@@ -21,6 +22,8 @@ tags_metadata = [
 
 
 app = App(openapi_tags=tags_metadata)
+
+SheetTablesAdapter = TypeAdapter(dict[str, str])
 
 
 async def verify_token(authorization: Annotated[str, Header()]):
@@ -71,25 +74,98 @@ def csv_to_db(
     user: Annotated[dict, Depends(verify_token)],
     data: UploadFile,
     database: Annotated[str, Form()],
-    table: Annotated[str, Form()],
+    table: Annotated[str | None, Form()] = None,
     delimiter: Annotated[str, Form()] = ",",
+    sheet: Annotated[str | None, Form()] = None,
+    sheet_index: Annotated[int | None, Form(ge=1)] = None,
+    sheets: Annotated[list[str], Form()] = [],
+    sheet_indices: Annotated[list[int], Form()] = [],
+    all_sheets: Annotated[bool, Form()] = False,
+    sheet_tables: Annotated[str, Form()] = "",
 ):
     try:
         if not user.is_admin():
             raise HTTPException(status_code=403, detail="Admin privileges required")
 
-        suffix = Path(data.filename or "").suffix
-        if suffix not in (".csv", ".xlsx"):
+        single = (sheet or None) is not None or sheet_index is not None
+        multi = bool(sheets) or bool(sheet_indices) or all_sheets
+        sheet = sheet or None
+        if sheet is not None and sheet_index is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide either sheet or sheet_index, not both",
+            )
+        if single and multi:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide either sheet/sheet_index or sheets/sheet_indices/all_sheets, not both",
+            )
+        if all_sheets and (sheets or sheet_indices):
+            raise HTTPException(
+                status_code=400,
+                detail="all_sheets cannot be combined with sheets or sheet_indices",
+            )
+        try:
+            sheet_tables = (
+                SheetTablesAdapter.validate_json(sheet_tables) if sheet_tables else {}
+            )
+        except ValidationError:
+            raise HTTPException(
+                status_code=400,
+                detail="sheet_tables must be a JSON object of sheet names to table names",
+            )
+        if sheet_tables and not multi:
+            raise HTTPException(
+                status_code=400,
+                detail="sheet_tables only applies when importing several sheets",
+            )
+        if not multi and not table:
+            raise HTTPException(
+                status_code=400,
+                detail="table is required unless importing several sheets",
+            )
+        if multi:
+            # The lib ignores 'table' in multi-sheet mode (one table per sheet).
+            table = None
+
+        suffix = Path(data.filename or "").suffix.lower()
+        if not suffix:
             suffix = ".csv"
+        if suffix not in (".csv", ".xlsx"):
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported file format, use .csv or .xlsx",
+            )
+        if (single or multi) and suffix != ".xlsx":
+            raise HTTPException(
+                status_code=400,
+                detail="Sheet selection requires an XLSX file",
+            )
+
         tmpfile = Path(gettempdir()) / f"{ULID()}{suffix}"
         with tmpfile.open("wb") as fp:
             fp.write(data.file.read())
         try:
-            app.load_csv_to_database(user, database, table, tmpfile, delimiter)
+            tables = app.load_csv_to_database(
+                user,
+                database,
+                table,
+                tmpfile,
+                delimiter,
+                sheet=sheet_index if sheet_index is not None else sheet,
+                sheets=sheets + sheet_indices,
+                all_sheets=all_sheets,
+                sheet_tables=sheet_tables,
+            )
         finally:
             tmpfile.unlink(missing_ok=True)
 
-        return {"database": database, "table": table, "status": "loaded"}
+        return {
+            "database": database,
+            "table": table,
+            "tables": tables,
+            "status": "loaded",
+        }
     except Exception as e:
         app.log.exception(e)
         if isinstance(e, HTTPException):

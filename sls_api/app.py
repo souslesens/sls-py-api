@@ -141,10 +141,14 @@ class App(FastAPI):
         self,
         user: User,
         database_id: str,
-        table: str,
+        table: str | None,
         csv_path: Path,
         delimiter: str = ",",
-    ) -> None:
+        sheet: str | int | None = None,
+        sheets: list | None = None,
+        all_sheets: bool = False,
+        sheet_tables: dict[str, str] | None = None,
+    ) -> list[str]:
         descriptor = self.get_database(user, database_id)
         db_type = DB_DRIVER_MAP.get(descriptor.get("driver"))
         if db_type is None:
@@ -166,12 +170,24 @@ class App(FastAPI):
             "table": table,
             "delimiter": delimiter,
         }
+        if sheet_tables:
+            config["sheet_tables"] = sheet_tables
 
         # csv-to-db-py pulls pandas/polars/pyarrow; import it lazily to keep the
         # API startup and the unit tests light.
         from csv_to_db_py import load_csv_to_db
+        from csv_to_db_py.core import build_load_plan
 
-        load_csv_to_db(config, str(csv_path))
+        try:
+            # We re-plan to report the loaded tables; load_csv_to_db plans again
+            # internally with the same inputs, so the two must stay in sync.
+            plan = build_load_plan([str(csv_path)], config, sheet, sheets, all_sheets)
+            load_csv_to_db(
+                config, str(csv_path), sheet=sheet, sheets=sheets, all_sheets=all_sheets
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return [table for _, _, table in plan]
 
     def cache_clear(self):
         self.get_sls_config.cache_clear()

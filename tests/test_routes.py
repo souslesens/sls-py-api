@@ -206,7 +206,7 @@ def test_csv_to_db_success(monkeypatch):
     monkeypatch.setattr(
         sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
     )
-    load = Mock()
+    load = Mock(return_value=["assets"])
     monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
     req = _csv_request()
     req["data"] = {"database": "pg_assets", "table": "assets", "delimiter": ";"}
@@ -215,6 +215,7 @@ def test_csv_to_db_success(monkeypatch):
     assert resp.json() == {
         "database": "pg_assets",
         "table": "assets",
+        "tables": ["assets"],
         "status": "loaded",
     }
     load.assert_called_once()
@@ -222,14 +223,451 @@ def test_csv_to_db_success(monkeypatch):
     assert args[1] == "pg_assets"
     assert args[2] == "assets"
     assert args[4] == ";"
+    assert load.call_args.kwargs["sheet"] is None
+    assert load.call_args.kwargs["sheets"] == []
+    assert load.call_args.kwargs["all_sheets"] is False
     assert Path(args[3]).suffix == ".csv"
+
+
+def test_csv_to_db_passes_sheet_name(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["assets"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "table": "assets", "sheet": "2"}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheet"] == "2"
+    assert load.call_args.kwargs["sheets"] == []
+
+
+def test_csv_to_db_passes_sheet_index(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["assets"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "table": "assets", "sheet_index": "2"}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheet"] == 2
+    assert load.call_args.kwargs["sheets"] == []
+
+
+def test_csv_to_db_passes_sheets_list(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["ventes_2024", "bilan"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheets": ["2024", "2025"],
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert resp.json()["tables"] == ["ventes_2024", "bilan"]
+    assert resp.json()["table"] is None
+    assert load.call_args.kwargs["sheet"] is None
+    assert load.call_args.kwargs["sheets"] == ["2024", "2025"]
+    assert load.call_args.kwargs["all_sheets"] is False
+
+
+def test_csv_to_db_multi_sheets_without_table(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["a", "b"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "sheets": ["2024"]}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheets"] == ["2024"]
+    assert load.call_args.args[2] is None
+    assert resp.json()["table"] is None
+
+
+def test_csv_to_db_passes_sheet_indices(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["2024", "2025"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "table": "assets", "sheet_indices": [1, 2]}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheets"] == [1, 2]
+
+
+def test_csv_to_db_mixes_sheet_names_and_indices(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["2024", "2"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheets": ["2024"],
+        "sheet_indices": ["2"],
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheets"] == ["2024", 2]
+
+
+def test_csv_to_db_passes_sheet_tables(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["ventes_2024", "bilan"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheets": ["2024", "2025"],
+        "sheet_tables": '{"2025": "bilan"}',
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheet_tables"] == {"2025": "bilan"}
+
+
+def test_csv_to_db_sheet_tables_empty_when_absent(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["ventes_2024"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "sheets": ["2024"]}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheet_tables"] == {}
+
+
+def test_csv_to_db_sheet_tables_invalid_json(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "sheets": ["2024"], "sheet_tables": "nope"}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_sheet_tables_requires_multi(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheet_tables": '{"2025": "bilan"}',
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_all_sheets(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["a", "b"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {"database": "pg_assets", "table": "assets", "all_sheets": "true"}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert resp.json()["tables"] == ["a", "b"]
+    assert load.call_args.kwargs["all_sheets"] is True
+    assert load.call_args.kwargs["sheets"] == []
+
+
+def test_csv_to_db_rejects_sheet_and_sheet_index(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheet": "Feuil1",
+        "sheet_index": "2",
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_rejects_single_with_multi(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheet": "Feuil1",
+        "sheets": ["2024"],
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_rejects_sheets_with_all_sheets(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    req["data"] = {
+        "database": "pg_assets",
+        "table": "assets",
+        "sheets": ["2024"],
+        "all_sheets": "true",
+    }
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_requires_table_for_single_sheet(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["data"] = {"database": "pg_assets"}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_sheet_selection_requires_xlsx(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["data"] = {"database": "pg_assets", "table": "assets", "sheets": ["2024"]}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_single_sheet_entry_requires_xlsx(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock()
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["data"] = {"database": "pg_assets", "table": "assets", "sheet": "Feuil1"}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 400
+    load.assert_not_called()
+
+
+def test_csv_to_db_empty_sheet_ignored(monkeypatch):
+    monkeypatch.setattr(
+        sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
+    )
+    load = Mock(return_value=["assets"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["data"] = {"database": "pg_assets", "table": "assets", "sheet": ""}
+    resp = client.post("/api/v1/csv-to-db", **req)
+    assert resp.status_code == 200
+    assert load.call_args.kwargs["sheet"] is None
+
+
+def test_load_csv_to_database_returns_planned_tables(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sls_api.app,
+        "get_database",
+        Mock(
+            return_value={
+                "driver": "pg",
+                "host": "h",
+                "port": 1,
+                "user": "u",
+                "password": "p",
+                "database": "d",
+            }
+        ),
+    )
+    monkeypatch.setattr("csv_to_db_py.load_csv_to_db", Mock())
+    monkeypatch.setattr(
+        "csv_to_db_py.core.build_load_plan",
+        Mock(
+            return_value=[
+                ("f.xlsx", "2024", "ventes_2024"),
+                ("f.xlsx", "2025", "bilan"),
+            ]
+        ),
+    )
+    tables = sls_api.app.load_csv_to_database(
+        make_admin(), "pg_assets", None, tmp_path / "f.xlsx", sheets=["2024", "2025"]
+    )
+    assert tables == ["ventes_2024", "bilan"]
+
+
+def test_load_csv_to_database_passes_sheet_tables(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sls_api.app,
+        "get_database",
+        Mock(
+            return_value={
+                "driver": "pg",
+                "host": "h",
+                "port": 1,
+                "user": "u",
+                "password": "p",
+                "database": "d",
+            }
+        ),
+    )
+    load = Mock()
+    monkeypatch.setattr("csv_to_db_py.load_csv_to_db", load)
+    monkeypatch.setattr("csv_to_db_py.core.build_load_plan", Mock(return_value=[]))
+    sls_api.app.load_csv_to_database(
+        make_admin(),
+        "pg_assets",
+        None,
+        tmp_path / "f.xlsx",
+        sheets=["2024", "2025"],
+        sheet_tables={"2025": "bilan"},
+    )
+    assert load.call_args.args[0]["sheet_tables"] == {"2025": "bilan"}
+
+
+def test_load_csv_to_database_omits_sheet_tables_when_empty(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sls_api.app,
+        "get_database",
+        Mock(
+            return_value={
+                "driver": "pg",
+                "host": "h",
+                "port": 1,
+                "user": "u",
+                "password": "p",
+                "database": "d",
+            }
+        ),
+    )
+    load = Mock()
+    monkeypatch.setattr("csv_to_db_py.load_csv_to_db", load)
+    monkeypatch.setattr("csv_to_db_py.core.build_load_plan", Mock(return_value=[]))
+    sls_api.app.load_csv_to_database(
+        make_admin(), "pg_assets", None, tmp_path / "f.xlsx", sheets=["2024"]
+    )
+    assert "sheet_tables" not in load.call_args.args[0]
+
+
+def test_load_csv_to_database_surfaces_plan_value_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sls_api.app,
+        "get_database",
+        Mock(
+            return_value={
+                "driver": "pg",
+                "host": "h",
+                "port": 1,
+                "user": "u",
+                "password": "p",
+                "database": "d",
+            }
+        ),
+    )
+    monkeypatch.setattr("csv_to_db_py.load_csv_to_db", Mock())
+    monkeypatch.setattr(
+        "csv_to_db_py.core.build_load_plan",
+        Mock(
+            side_effect=ValueError(
+                "Plusieurs chargements ciblent la table 'ventes_2024'"
+            )
+        ),
+    )
+    with pytest.raises(HTTPException) as exc:
+        sls_api.app.load_csv_to_database(
+            make_admin(), "pg_assets", None, tmp_path / "f.xlsx", sheets=["2024"]
+        )
+    assert exc.value.status_code == 400
+
+
+def test_load_csv_to_database_surfaces_load_value_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sls_api.app,
+        "get_database",
+        Mock(
+            return_value={
+                "driver": "pg",
+                "host": "h",
+                "port": 1,
+                "user": "u",
+                "password": "p",
+                "database": "d",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "csv_to_db_py.load_csv_to_db",
+        Mock(side_effect=ValueError("Feuille '2024' introuvable")),
+    )
+    monkeypatch.setattr(
+        "csv_to_db_py.core.build_load_plan",
+        Mock(return_value=[("f.xlsx", "2024", "ventes_2024")]),
+    )
+    with pytest.raises(HTTPException) as exc:
+        sls_api.app.load_csv_to_database(
+            make_admin(), "pg_assets", None, tmp_path / "f.xlsx", sheets=["2024"]
+        )
+    assert exc.value.status_code == 400
 
 
 def test_csv_to_db_preserves_xlsx_suffix(monkeypatch):
     monkeypatch.setattr(
         sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
     )
-    load = Mock()
+    load = Mock(return_value=["assets"])
     monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
     req = _csv_request()
     req["files"] = {"data": ("assets.xlsx", b"a,b\n1,2\n", "application/vnd.ms-excel")}
@@ -242,7 +680,7 @@ def test_csv_to_db_falls_back_to_csv_without_suffix(monkeypatch):
     monkeypatch.setattr(
         sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
     )
-    load = Mock()
+    load = Mock(return_value=["assets"])
     monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
     req = _csv_request()
     req["files"] = {"data": ("assets", b"a,b\n1,2\n", "text/csv")}
@@ -251,26 +689,17 @@ def test_csv_to_db_falls_back_to_csv_without_suffix(monkeypatch):
     assert Path(load.call_args.args[3]).suffix == ".csv"
 
 
-def test_csv_to_db_unsupported_driver(monkeypatch):
+def test_csv_to_db_unsupported_extension_rejected(monkeypatch):
     monkeypatch.setattr(
         sls_api.app, "get_user_from_token", Mock(return_value=make_admin())
     )
-    monkeypatch.setattr(
-        sls_api.app,
-        "get_database",
-        Mock(
-            return_value={
-                "driver": "sqlite",
-                "host": "h",
-                "port": 1,
-                "user": "u",
-                "password": "p",
-                "database": "d",
-            }
-        ),
-    )
-    resp = client.post("/api/v1/csv-to-db", **_csv_request())
+    load = Mock(return_value=["assets"])
+    monkeypatch.setattr(sls_api.app, "load_csv_to_database", load)
+    req = _csv_request()
+    req["files"] = {"data": ("assets.xls", b"a,b\n1,2\n", "application/vnd.ms-excel")}
+    resp = client.post("/api/v1/csv-to-db", **req)
     assert resp.status_code == 400
+    load.assert_not_called()
 
 
 def test_csv_to_db_unknown_database(monkeypatch):
