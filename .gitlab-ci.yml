@@ -10,7 +10,7 @@ include:
 
 image_build:
   variables:
-    KUBERNETES_MEMORY_LIMIT: 4Gi
+    KUBERNETES_MEMORY_LIMIT: 5Gi
 
 default:
   tags:
