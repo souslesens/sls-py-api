@@ -1,3 +1,16 @@
+## Version 2.10.0 (2026-12-03)
+### 🎉 New features
+
+- api: import several XLSX sheets, one table per sheet
+
+### 🤖 Continuous integration
+
+- raise docker image build memory limit to 5Gi
+
+### 🤷 Various changes
+
+- deps: allow csv-to-db-py 0.3
+
 ## Version 2.9.0 (2026-11-12)
 ### 🎉 New features
 
