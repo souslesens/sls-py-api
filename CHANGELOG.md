@@ -1,3 +1,8 @@
+## Version 2.10.1 (2026-12-03)
+### 👷 Bug fixes
+
+- pkg: refresh `uv.lock` after the 2.10.0 bump so `uv sync --locked` passes
+
 ## Version 2.10.0 (2026-12-03)
 ### 🎉 New features
 
