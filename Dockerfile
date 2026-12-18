@@ -11,6 +11,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY . /src/
 RUN uv sync --locked --no-dev --no-install-project
+RUN uv run --no-sync python -c "import pyarrow, polars, oracledb, psycopg2, pyodbc" \
+    && uv run --no-sync python -c "import ctypes; ctypes.CDLL('/usr/local/virtuoso-opensource/lib/virtodbc_r.so')"
 COPY config.ini.default /src/config.ini
 
 EXPOSE 8000
