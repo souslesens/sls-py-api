@@ -9,8 +9,8 @@ include:
       - "templates/build-docker-image.yml"
 
 image_build:
-  variables:
-    KUBERNETES_MEMORY_LIMIT: 5Gi
+  tags:
+    - dedibox-high-mem
 
 default:
   tags:
